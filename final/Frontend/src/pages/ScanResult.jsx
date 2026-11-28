@@ -6,10 +6,27 @@ import RetinalImage from "../components/media/RetinalImage";
 import DigitalEyeTwin from "../components/twin/DigitalEyeTwin";
 import { getScan } from "../services/scanService";
 import { getPredictionByScan } from "../services/predictionService";
-import { getClinicalRecommendation } from "../services/recommendationService";
+import {
+  generateTreatmentPlanForPrediction,
+  getTreatmentPlanForPrediction,
+} from "../services/recommendationService";
 import { useAuth } from "../context/AuthContext";
 import { eyeLabel, formatDate, formatPercent } from "../utils/format";
 import { getFriendlyError } from "../utils/errors";
+
+function listItems(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return <p className="muted">Not available.</p>;
+  }
+
+  return (
+    <ul>
+      {items.map((item, index) => (
+        <li key={`${item}-${index}`}>{item}</li>
+      ))}
+    </ul>
+  );
+}
 
 export default function ScanResult() {
   const { scanId } = useParams();
@@ -22,6 +39,8 @@ export default function ScanResult() {
   const [mode, setMode] = useState("overlay");
   const [overlay, setOverlay] = useState(55);
   const [recommendation, setRecommendation] = useState(null);
+  const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
+  const [planError, setPlanError] = useState("");
   const previewUrl = location.state?.previewUrl;
 
   useEffect(() => {
@@ -55,8 +74,43 @@ export default function ScanResult() {
   }, [scanId]);
 
   useEffect(() => {
-    getClinicalRecommendation({ prediction, healthProfile, digitalTwin }).then(setRecommendation);
-  }, [prediction, healthProfile, digitalTwin]);
+    if (!prediction?.predictionId) {
+      setRecommendation(null);
+      return;
+    }
+
+    let active = true;
+    getTreatmentPlanForPrediction(prediction.predictionId)
+      .then((next) => {
+        if (active) setRecommendation(next);
+      })
+      .catch(() => {
+        if (active) setRecommendation(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [prediction?.predictionId]);
+
+  async function handleGeneratePlan() {
+    if (!prediction?.predictionId || isGeneratingPlan) {
+      return;
+    }
+
+    setIsGeneratingPlan(true);
+    setPlanError("");
+
+    try {
+      const next = await generateTreatmentPlanForPrediction(prediction.predictionId);
+      setRecommendation(next);
+    } catch (err) {
+      const message = err?.response?.data?.message || "Unable to generate the personalized treatment plan right now.";
+      setPlanError(message);
+    } finally {
+      setIsGeneratingPlan(false);
+    }
+  }
 
   const imageSrc = previewUrl || prediction?.previewUrl || scan?.imageUrl;
   const hasHeatmap = Boolean(prediction?.gradCamUrl);
@@ -150,12 +204,48 @@ export default function ScanResult() {
           <DigitalEyeTwin compact />
         </article>
         <article className="card">
-          <h2 className="section-title">AI-assisted clinical recommendation</h2>
-          <p>{recommendation?.summary}</p>
-          <p className="muted">{recommendation?.followUp}</p>
-          <p className="disclaimer">
-            AI-generated clinical decision support. Final diagnosis and treatment decisions should be made by a qualified ophthalmologist.
-          </p>
+          <h2 className="section-title">Personalized treatment planning</h2>
+          {prediction?.predictionId ? (
+            <>
+              <button
+                className="btn btn-primary"
+                onClick={handleGeneratePlan}
+                disabled={isGeneratingPlan || !prediction?.predictionId}
+                style={{ marginBottom: 12 }}
+              >
+                {isGeneratingPlan ? "Generating personalized clinical guidance..." : "Generate Treatment Plan"}
+              </button>
+              {planError ? <div className="error-banner" style={{ marginBottom: 12 }}>{planError}</div> : null}
+            </>
+          ) : null}
+
+          {recommendation ? (
+            <>
+              <p><strong>Disease:</strong> {recommendation.disease || prediction?.disease}</p>
+              <h3>Disease Explanation</h3>
+              <p>{recommendation.diseaseExplanation || "No explanation is available yet."}</p>
+
+              <h3>Treatment Planning</h3>
+              {listItems(recommendation.treatmentPlan)}
+
+              <h3>Lifestyle Recommendations</h3>
+              {listItems(recommendation.lifestyle)}
+
+              <h3>Follow-up</h3>
+              <p>{recommendation.followUp || "No follow-up guidance is available yet."}</p>
+
+              <h3>Warning Signs</h3>
+              {listItems(recommendation.warningSigns)}
+
+              <h3>Medical Sources</h3>
+              {listItems(recommendation.sources)}
+
+              <h3>Disclaimer</h3>
+              <p className="disclaimer">{recommendation.disclaimer || "Medical disclaimer unavailable."}</p>
+            </>
+          ) : (
+            <p className="muted">No personalized treatment plan has been generated for this prediction yet.</p>
+          )}
         </article>
       </div>
     </div>

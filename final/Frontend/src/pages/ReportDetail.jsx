@@ -6,8 +6,22 @@ import ProbabilityBars from "../components/charts/ProbabilityBars";
 import ConfidenceRing from "../components/charts/ConfidenceRing";
 import { getScan } from "../services/scanService";
 import { getPredictionByScan } from "../services/predictionService";
-import { getClinicalRecommendation } from "../services/recommendationService";
+import { getTreatmentPlanForPrediction } from "../services/recommendationService";
 import { eyeLabel, formatDate, formatPercent } from "../utils/format";
+
+function renderList(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return <p className="muted">Not available.</p>;
+  }
+
+  return (
+    <ul>
+      {items.map((item, index) => (
+        <li key={`${item}-${index}`}>{item}</li>
+      ))}
+    </ul>
+  );
+}
 
 export default function ReportDetail() {
   const { scanId } = useParams();
@@ -31,7 +45,15 @@ export default function ReportDetail() {
       if (!mounted) return;
       setScan(s);
       setPrediction(p);
-      setRecommendation(await getClinicalRecommendation({ prediction: p, healthProfile, digitalTwin }));
+
+      if (p?.predictionId) {
+        try {
+          const savedPlan = await getTreatmentPlanForPrediction(p.predictionId);
+          if (mounted) setRecommendation(savedPlan);
+        } catch {
+          if (mounted) setRecommendation(null);
+        }
+      }
     })();
     return () => {
       mounted = false;
@@ -105,15 +127,27 @@ export default function ReportDetail() {
 
       <article className="card">
         <h2 className="section-title">AI-assisted clinical recommendation</h2>
-        <p>{recommendation?.summary}</p>
-        <p className="muted">{recommendation?.followUp}</p>
-        <p className="muted">{recommendation?.medicalInfo}</p>
-        <h3>Sources</h3>
-        <ul>
-          {(recommendation?.sources || []).map((source) => (
-            <li key={source}>{source}</li>
-          ))}
-        </ul>
+        {recommendation ? (
+          <>
+            <p><strong>Disease:</strong> {recommendation.disease || prediction?.disease}</p>
+            <h3>Disease Explanation</h3>
+            <p>{recommendation.diseaseExplanation || "No explanation is available yet."}</p>
+            <h3>Treatment Planning</h3>
+            {renderList(recommendation.treatmentPlan)}
+            <h3>Lifestyle Recommendations</h3>
+            {renderList(recommendation.lifestyle)}
+            <h3>Follow-up</h3>
+            <p>{recommendation.followUp || "No follow-up guidance is available yet."}</p>
+            <h3>Warning Signs</h3>
+            {renderList(recommendation.warningSigns)}
+            <h3>Medical Sources</h3>
+            {renderList(recommendation.sources)}
+            <h3>Disclaimer</h3>
+            <p className="disclaimer">{recommendation.disclaimer || "Medical disclaimer unavailable."}</p>
+          </>
+        ) : (
+          <p className="muted">A personalized treatment plan has not been generated for this scan yet.</p>
+        )}
       </article>
 
       <p className="disclaimer">

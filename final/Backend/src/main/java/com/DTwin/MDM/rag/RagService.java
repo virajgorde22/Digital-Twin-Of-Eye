@@ -4,13 +4,9 @@ import com.DTwin.MDM.health.HealthProfile;
 import com.DTwin.MDM.health.HealthProfileRepository;
 import com.DTwin.MDM.prediction.Prediction;
 import com.DTwin.MDM.prediction.PredictionRepository;
-import java.util.Collections;
-import java.util.List;
-
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,24 +43,29 @@ public class RagService {
             Long predictionId,
             String authenticatedEmail) {
 
-        // 1. Retrieve the existing prediction
         Prediction prediction = predictionRepository.findById(predictionId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Prediction not found"));
 
-        // 2. Verify that the prediction belongs to the logged-in user
-        String ownerEmail = prediction.getScan()
-                .getDigitalTwin()
-                .getUser()
-                .getEmail();
+        verifyPredictionAccess(prediction, authenticatedEmail);
 
-        if (!ownerEmail.equalsIgnoreCase(authenticatedEmail)) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "You cannot access another patient's prediction");
+        RagRecommendation existing = recommendationRepository
+                .findByPredictionId(predictionId)
+                .orElse(null);
+
+        if (existing != null) {
+            return RagResponse.builder()
+                    .disease(prediction.getDisease())
+                    .diseaseExplanation(existing.getDiseaseExplanation())
+                    .treatmentPlan(fromJson(existing.getTreatmentPlan()))
+                    .lifestyle(fromJson(existing.getLifestyle()))
+                    .followUp(existing.getFollowUp())
+                    .warningSigns(fromJson(existing.getWarningSigns()))
+                    .sources(fromJson(existing.getSources()))
+                    .disclaimer(existing.getDisclaimer())
+                    .build();
         }
 
-        // 3. Retrieve the patient's health profile
         Long userId = prediction.getScan()
                 .getDigitalTwin()
                 .getUser()
@@ -76,7 +77,6 @@ public class RagService {
                         HttpStatus.NOT_FOUND,
                         "Health profile not found"));
 
-        // 4. Build the RAG input from trusted backend data
         RagRequest request = RagRequest.builder()
                 .predictionId(prediction.getId())
                 .disease(prediction.getDisease())
@@ -84,36 +84,25 @@ public class RagService {
                 .eyeSide(prediction.getScan().getEyeSide().name())
                 .age(profile.getAge())
                 .gender(safeString(profile.getGender()))
-                .diabetes(safeString(profile.getDiabetes()))
-                .hypertension(safeString(profile.getHypertension()))
-                .previousEyeDisease(
-                        safeString(profile.getPreviousEyeDisease()))
-                .currentMedication(
-                        safeString(profile.getCurrentMedication()))
-                .additionalInformation(
-                        safeString(profile.getAdditionalInformation()))
+                .diabetes(profile.getDiabetes())
+                .hypertension(profile.getHypertension())
+                .highCholesterol(profile.getHighCholesterol())
+                .familyHistory(profile.getFamilyHistory())
+                .previousEyeDisease(safeString(profile.getPreviousEyeDisease()))
+                .previousEyeTreatment(safeString(profile.getPreviousEyeTreatment()))
+                .currentMedication(safeString(profile.getCurrentMedication()))
+                .additionalInformation(safeString(profile.getAdditionalInformation()))
                 .build();
 
-        // 5. Call the Python RAG service
-        RagResponse response =
-                ragClient.generateRecommendation(request);
+        RagResponse response = ragClient.generateRecommendation(request);
 
-        // 6. Save or update the recommendation for this prediction
-        RagRecommendation recommendation =
-                recommendationRepository
-                        .findByPredictionId(predictionId)
-                        .orElseGet(RagRecommendation::new);
-
+        RagRecommendation recommendation = new RagRecommendation();
         recommendation.setPrediction(prediction);
-        recommendation.setDiseaseExplanation(
-                response.getDiseaseExplanation());
-        recommendation.setTreatmentPlan(
-                toJson(response.getTreatmentPlan()));
-        recommendation.setLifestyle(
-                toJson(response.getLifestyle()));
+        recommendation.setDiseaseExplanation(response.getDiseaseExplanation());
+        recommendation.setTreatmentPlan(toJson(response.getTreatmentPlan()));
+        recommendation.setLifestyle(toJson(response.getLifestyle()));
         recommendation.setFollowUp(response.getFollowUp());
-        recommendation.setWarningSigns(
-                toJson(response.getWarningSigns()));
+        recommendation.setWarningSigns(toJson(response.getWarningSigns()));
         recommendation.setSources(toJson(response.getSources()));
         recommendation.setDisclaimer(response.getDisclaimer());
 
@@ -131,16 +120,7 @@ public class RagService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Prediction not found"));
 
-        String ownerEmail = prediction.getScan()
-                .getDigitalTwin()
-                .getUser()
-                .getEmail();
-
-        if (!ownerEmail.equalsIgnoreCase(authenticatedEmail)) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "You cannot access another patient's recommendation");
-        }
+        verifyPredictionAccess(prediction, authenticatedEmail);
 
         RagRecommendation saved = recommendationRepository
                 .findByPredictionId(predictionId)
@@ -158,6 +138,22 @@ public class RagService {
                 .sources(fromJson(saved.getSources()))
                 .disclaimer(saved.getDisclaimer())
                 .build();
+    }
+
+    private void verifyPredictionAccess(
+            Prediction prediction,
+            String authenticatedEmail) {
+
+        String ownerEmail = prediction.getScan()
+                .getDigitalTwin()
+                .getUser()
+                .getEmail();
+
+        if (!ownerEmail.equalsIgnoreCase(authenticatedEmail)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You cannot access another patient's prediction");
+        }
     }
 
     private String safeString(Object value) {

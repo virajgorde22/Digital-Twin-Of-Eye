@@ -1,9 +1,48 @@
-/**
- * RAG-ready clinical recommendation abstraction.
- * When a RAG endpoint is added, replace the local builder with an API call.
- */
+import api from "./api";
+
+function normalizeRecommendation(payload) {
+  if (!payload) return null;
+
+  return {
+    disease: payload.disease || "",
+    diseaseExplanation: payload.diseaseExplanation || "",
+    treatmentPlan: Array.isArray(payload.treatmentPlan) ? payload.treatmentPlan : [],
+    lifestyle: Array.isArray(payload.lifestyle) ? payload.lifestyle : [],
+    followUp: payload.followUp || "",
+    warningSigns: Array.isArray(payload.warningSigns) ? payload.warningSigns : [],
+    sources: Array.isArray(payload.sources) ? payload.sources : [],
+    disclaimer: payload.disclaimer || "",
+    summary: payload.diseaseExplanation || payload.disease || "",
+  };
+}
+
+export async function getTreatmentPlanForPrediction(predictionId) {
+  if (!predictionId) return null;
+
+  const { data } = await api.get(`/api/rag/prediction/${predictionId}`);
+  return normalizeRecommendation(data);
+}
+
+export async function generateTreatmentPlanForPrediction(predictionId) {
+  if (!predictionId) {
+    throw new Error("Prediction ID is required to generate a treatment plan.");
+  }
+
+  const { data } = await api.post(`/api/rag/generate/${predictionId}`);
+  return normalizeRecommendation(data);
+}
 
 export async function getClinicalRecommendation(context) {
+  const predictionId = context?.prediction?.predictionId;
+
+  if (predictionId) {
+    try {
+      return await getTreatmentPlanForPrediction(predictionId);
+    } catch (error) {
+      return buildLocalRecommendation(context);
+    }
+  }
+
   return buildLocalRecommendation(context);
 }
 

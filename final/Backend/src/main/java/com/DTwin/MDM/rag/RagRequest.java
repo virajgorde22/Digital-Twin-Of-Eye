@@ -16,9 +16,12 @@ public class RagRequest {
 
     private Integer age;
     private String gender;
-    private String diabetes;
-    private String hypertension;
+    private Boolean diabetes;
+    private Boolean hypertension;
+    private Boolean highCholesterol;
+    private Boolean familyHistory;
     private String previousEyeDisease;
+    private String previousEyeTreatment;
     private String currentMedication;
     private String additionalInformation;
 }
