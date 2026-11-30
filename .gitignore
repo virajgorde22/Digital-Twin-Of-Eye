@@ -1,0 +1,15 @@
+
+**/*
+# RAG service secrets
+RAG_service/RAG_DIGITAL_TWIN/.env
+
+# RAG virtual environments
+RAG_service/RAG_DIGITAL_TWIN/.venv/
+RAG_service/RAG_DIGITAL_TWIN/venv/
+
+# RAG IDE settings
+RAG_service/RAG_DIGITAL_TWIN/.vscode/
+
+# Python cache
+__pycache__/
+*.pyc

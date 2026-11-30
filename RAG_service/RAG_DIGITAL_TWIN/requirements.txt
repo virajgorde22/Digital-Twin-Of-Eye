@@ -1,0 +1,14 @@
+pypdf>=4.3.1
+fonttools>=4.54.1
+python-dotenv>=1.0.1
+sentence-transformers>=4.0.1
+transformers>=4.46.0
+torch>=2.5.1
+rank-bm25>=0.2.2
+numpy>=1.26.0
+fastapi>=0.115.0
+uvicorn>=0.30.0
+qdrant-client>=1.12.1
+faiss-cpu>=1.9.0
+pandas>=2.2.0
+pyyaml>=6.0
