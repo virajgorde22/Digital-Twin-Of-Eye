@@ -1,6 +1,9 @@
 import os
 import io
+import base64
 
+import cv2
+import numpy as np
 import torch
 import torch.nn as nn
 import timm
@@ -10,6 +13,7 @@ from torchvision import transforms
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 
 # ============================================================
@@ -55,6 +59,13 @@ ODIR_MODEL_PATH = os.path.join(
     "saved_models",
     "retfound_rfimd_odir_model.pth"
 )
+
+GRADCAM_OUTPUT_DIR = os.path.join(
+    PROJECT_ROOT,
+    "gradcam_outputs"
+)
+os.makedirs(GRADCAM_OUTPUT_DIR, exist_ok=True)
+app.mount("/gradcam", StaticFiles(directory=GRADCAM_OUTPUT_DIR), name="gradcam")
 
 
 NUM_CLASSES = 8
@@ -319,6 +330,85 @@ def get_top_prediction(probabilities):
 
 
 # ============================================================
+# REAL GRAD-CAM VISUALIZATION (ViT LAST TRANSFORMER BLOCK)
+# ============================================================
+
+def generate_vit_gradcam_base64(model, image, target_index):
+    activations = {}
+    gradients = {}
+
+    def forward_hook(_module, _inputs, output):
+        activations["value"] = output
+
+    def backward_hook(_module, _grad_input, grad_output):
+        gradients["value"] = grad_output[0]
+
+    # Hook blocks[-2] (or blocks[-1].norm1) so patch tokens retain gradients into the CLS token attention
+    target_block = model.backbone.blocks[-2]
+    fwd_handle = target_block.register_forward_hook(forward_hook)
+    bwd_handle = target_block.register_full_backward_hook(backward_hook)
+
+    try:
+        model.zero_grad(set_to_none=True)
+        image_tensor = transform(image).unsqueeze(0).to(DEVICE)
+        image_tensor.requires_grad_(True)
+
+        logits = model(image_tensor)
+        target_logit = logits[0, int(target_index)]
+        target_logit.backward()
+
+        acts = activations.get("value")
+        grads = gradients.get("value")
+        if acts is None or grads is None:
+            return None
+
+        # Exclude CLS token at index 0; remaining tokens form a 14x14 spatial grid
+        patch_acts = acts[0, 1:, :].detach()
+        patch_grads = grads[0, 1:, :].detach()
+        weights = patch_grads.mean(dim=0, keepdim=True)
+        cam = torch.relu((patch_acts * weights).sum(dim=-1))
+
+        grid_size = int(np.sqrt(cam.shape[0]))
+        if grid_size * grid_size != cam.shape[0]:
+            return None
+
+        cam_map = cam.reshape(grid_size, grid_size).cpu().numpy()
+        cam_min, cam_max = float(cam_map.min()), float(cam_map.max())
+        if cam_max - cam_min < 1e-8:
+            return None
+        cam_norm = (cam_map - cam_min) / (cam_max - cam_min)
+
+        orig_rgb = np.array(image.convert("RGB"))
+        orig_h, orig_w = orig_rgb.shape[:2]
+        max_dim = 768
+        if max(orig_h, orig_w) > max_dim:
+            scale = max_dim / float(max(orig_h, orig_w))
+            out_w = max(1, int(round(orig_w * scale)))
+            out_h = max(1, int(round(orig_h * scale)))
+            orig_rgb = cv2.resize(orig_rgb, (out_w, out_h), interpolation=cv2.INTER_AREA)
+        else:
+            out_w, out_h = orig_w, orig_h
+
+        cam_resized = cv2.resize(cam_norm, (out_w, out_h), interpolation=cv2.INTER_CUBIC)
+        heatmap_uint8 = np.uint8(255 * np.clip(cam_resized, 0.0, 1.0))
+        heatmap_bgr = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
+        orig_bgr = cv2.cvtColor(orig_rgb, cv2.COLOR_RGB2BGR)
+        overlay_bgr = cv2.addWeighted(orig_bgr, 0.58, heatmap_bgr, 0.42, 0)
+
+        ok, encoded = cv2.imencode(".png", overlay_bgr)
+        if not ok:
+            return None
+        return base64.b64encode(encoded.tobytes()).decode("ascii")
+    except Exception as exc:
+        print(f"Grad-CAM generation skipped: {exc}")
+        return None
+    finally:
+        fwd_handle.remove()
+        bwd_handle.remove()
+        model.zero_grad(set_to_none=True)
+
+
+# ============================================================
 # ROOT ENDPOINT
 # ============================================================
 
@@ -446,6 +536,24 @@ async def predict_eye_disease(
         odir_probabilities
     )
 
+    top_odir_index = int(odir_probabilities.argmax())
+    gradcam_base64 = generate_vit_gradcam_base64(
+        odir_model,
+        image,
+        top_odir_index
+    )
+    gradcam_url = None
+    if gradcam_base64:
+        try:
+            import time
+            cam_filename = f"gradcam_{int(time.time() * 1000)}.png"
+            cam_path = os.path.join(GRADCAM_OUTPUT_DIR, cam_filename)
+            with open(cam_path, "wb") as cam_file:
+                cam_file.write(base64.b64decode(gradcam_base64))
+            gradcam_url = f"/gradcam/{cam_filename}"
+        except Exception as exc:
+            print(f"Grad-CAM file save skipped: {exc}")
+
 
     # --------------------------------------------------------
     # Return JSON
@@ -461,7 +569,11 @@ async def predict_eye_disease(
 
         "rfmidTopPrediction": rfmid_top,
 
-        "odirTopPrediction": odir_top
+        "odirTopPrediction": odir_top,
+
+        "gradCamUrl": gradcam_url,
+
+        "gradCamImage": gradcam_base64
 
     }
 

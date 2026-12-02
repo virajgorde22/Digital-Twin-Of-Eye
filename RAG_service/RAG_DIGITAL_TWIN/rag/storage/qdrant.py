@@ -21,11 +21,14 @@ class QdrantVectorStore:
 
     def add_documents(self, chunks: list[dict[str, Any]]) -> None:
         for chunk in chunks:
+            chunk_id = chunk["chunk_id"]
+            if chunk_id in self._chunks:
+                continue
             text = chunk.get("text", "")
             embed = self.embedding_model.encode_single(text)
-            self._chunks[chunk["chunk_id"]] = chunk
-            self._dense_lookup[chunk["chunk_id"]] = embed
-            self._collection.append({"chunk_id": chunk["chunk_id"], "embedding": embed, "chunk": chunk})
+            self._chunks[chunk_id] = chunk
+            self._dense_lookup[chunk_id] = embed
+            self._collection.append({"chunk_id": chunk_id, "embedding": embed, "chunk": chunk})
 
     def list_chunks(self) -> list[dict[str, Any]]:
         return list(self._chunks.values())

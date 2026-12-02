@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquareHeart,
   ScanLine,
   UserRound,
   Bell,
@@ -19,6 +20,7 @@ const links = [
   { to: "/history", label: "Scan History", icon: History },
   { to: "/profile", label: "Health Profile", icon: UserRound },
   { to: "/reports", label: "Reports", icon: FileText },
+  { to: "/chatbot", label: "Eye Disease Chatbot", mobileLabel: "Chatbot", icon: MessageSquareHeart },
 ];
 
 function NavItems({ onClick }) {
@@ -114,10 +116,10 @@ export default function AppLayout({ children }) {
       </main>
 
       <nav className="mobile-nav" aria-label="Mobile">
-        {links.slice(0, 5).map((link) => (
+        {links.map((link) => (
           <NavLink key={link.to} to={link.to} className={({ isActive }) => (isActive ? "active" : "")}>
             <link.icon size={18} />
-            {link.label.split(" ")[0]}
+            {link.mobileLabel || link.label.split(" ")[0]}
           </NavLink>
         ))}
       </nav>

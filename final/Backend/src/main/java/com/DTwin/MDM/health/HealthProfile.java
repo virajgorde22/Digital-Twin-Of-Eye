@@ -29,6 +29,10 @@ public class HealthProfile {
     @Column(length = 20)
     private String gender;
 
+    private Double height;
+
+    private Double weight;
+
     /*
      * Important systemic conditions that may
      * be relevant to eye health.
@@ -65,25 +69,8 @@ public class HealthProfile {
 
     @PrePersist
     protected void onCreate() {
-
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
-
-        if (diabetes == null) {
-            diabetes = false;
-        }
-
-        if (hypertension == null) {
-            hypertension = false;
-        }
-
-        if (highCholesterol == null) {
-            highCholesterol = false;
-        }
-
-        if (familyHistory == null) {
-            familyHistory = false;
-        }
     }
 
     @PreUpdate
@@ -107,6 +94,14 @@ public class HealthProfile {
 
     public String getGender() {
         return gender;
+    }
+
+    public Double getHeight() {
+        return height;
+    }
+
+    public Double getWeight() {
+        return weight;
     }
 
     public Boolean getDiabetes() {
@@ -163,6 +158,14 @@ public class HealthProfile {
 
     public void setGender(String gender) {
         this.gender = gender;
+    }
+
+    public void setHeight(Double height) {
+        this.height = height;
+    }
+
+    public void setWeight(Double weight) {
+        this.weight = weight;
     }
 
     public void setDiabetes(Boolean diabetes) {

@@ -15,27 +15,32 @@ class BM25Retriever:
         self.index: BM25Okapi | None = None
         self.documents: list[str] = []
         self.chunk_lookup: dict[str, dict[str, Any]] = {}
+        self._ordered_chunks: list[dict[str, Any]] = []
 
     def build(self, chunks: list[dict[str, Any]]) -> None:
         self.documents = []
         self.chunk_lookup = {}
+        self._ordered_chunks = []
         for chunk in chunks:
+            chunk_id = chunk["chunk_id"]
+            if chunk_id in self.chunk_lookup:
+                continue
+            self.chunk_lookup[chunk_id] = chunk
+            self._ordered_chunks.append(chunk)
             self.documents.append(chunk.get("text", ""))
-            self.chunk_lookup[chunk["chunk_id"]] = chunk
         self.index = BM25Okapi([tokenize(doc) for doc in self.documents])
 
     def search(self, query: str, top_k: int = 50) -> list[dict[str, Any]]:
-        if self.index is None:
+        if self.index is None or not self._ordered_chunks:
             return []
         query_tokens = tokenize(query)
         scores = self.index.get_scores(query_tokens)
         ranked = sorted(enumerate(scores), key=lambda item: item[1], reverse=True)[:top_k]
         results: list[dict[str, Any]] = []
-        chunk_list = list(self.chunk_lookup.values())
         for idx, score in ranked:
-            if idx >= len(chunk_list):
+            if idx >= len(self._ordered_chunks):
                 continue
-            chunk = chunk_list[idx]
+            chunk = self._ordered_chunks[idx]
             results.append({
                 "chunk_id": chunk["chunk_id"],
                 "score": float(score),

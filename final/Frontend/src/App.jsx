@@ -12,6 +12,7 @@ import ScanHistory from "./pages/ScanHistory";
 import HealthProfile from "./pages/HealthProfile";
 import Reports from "./pages/Reports";
 import ReportDetail from "./pages/ReportDetail";
+import DiseaseChatbot from "./pages/DiseaseChatbot";
 
 function Shell({ children }) {
   return (
@@ -43,6 +44,7 @@ export default function App() {
             <Route path="/profile" element={<Shell><HealthProfile /></Shell>} />
             <Route path="/reports" element={<Shell><Reports /></Shell>} />
             <Route path="/reports/:scanId" element={<Shell><ReportDetail /></Shell>} />
+            <Route path="/chatbot" element={<Shell><DiseaseChatbot /></Shell>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>

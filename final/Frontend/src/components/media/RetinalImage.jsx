@@ -2,11 +2,19 @@ import { useEffect, useState } from "react";
 import { fetchAuthenticatedImage } from "../../utils/image";
 import { getToken } from "../../services/api";
 
-export default function RetinalImage({ src, alt = "Retinal fundus image", className = "scan-thumb", fallback }) {
+export default function RetinalImage({
+  src,
+  alt = "Retinal fundus image",
+  className = "scan-thumb",
+  fallback,
+  emptyLabel = "Retinal image unavailable",
+}) {
   const [url, setUrl] = useState(fallback || "");
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    setFailed(false);
     if (!src) {
       setUrl(fallback || "");
       return;
@@ -16,20 +24,29 @@ export default function RetinalImage({ src, alt = "Retinal fundus image", classN
       return;
     }
     fetchAuthenticatedImage(src, getToken()).then((resolved) => {
-      if (!cancelled) setUrl(resolved || fallback || "");
+      if (!cancelled) {
+        setUrl(resolved || fallback || "");
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [src, fallback]);
 
-  if (!url) {
+  if (!url || failed) {
     return (
-      <div className={className} style={{ display: "grid", placeItems: "center", color: "#829AB1" }}>
-        Retinal image unavailable
+      <div className={`${className} media-empty`} role="status">
+        {emptyLabel}
       </div>
     );
   }
 
-  return <img className={className} src={url} alt={alt} />;
+  return (
+    <img
+      className={className}
+      src={url}
+      alt={alt}
+      onError={() => setFailed(true)}
+    />
+  );
 }

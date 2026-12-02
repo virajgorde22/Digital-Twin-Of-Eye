@@ -1,5 +1,6 @@
 package com.DTwin.MDM.prediction;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.*;
 
 import java.util.Map;
@@ -8,6 +9,7 @@ import java.util.Map;
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class AiPredictionResponse {
 
     private String filename;
@@ -20,6 +22,9 @@ public class AiPredictionResponse {
 
     private TopPrediction odirTopPrediction;
 
+    private String gradCamUrl;
+
+    private String gradCamImage;
 
     @Getter
     @Setter

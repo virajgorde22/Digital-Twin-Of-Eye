@@ -14,6 +14,11 @@ public class RagController {
         this.ragService = ragService;
     }
 
+    @GetMapping("/health")
+    public ResponseEntity<RagHealthResponse> checkHealth() {
+        return ResponseEntity.ok(ragService.getRagHealth());
+    }
+
     @PostMapping("/generate/{predictionId}")
     public ResponseEntity<RagResponse> generateRecommendation(
             @PathVariable Long predictionId,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,19 @@ from .generation.citation_validator import CitationValidator
 from .utils import setup_logging
 
 logger = setup_logging("rag.pipeline")
+
+_JUNK_SECTION_NAMES = {
+    "general",
+    "email",
+    "learn more",
+    "patient outcome criteria",
+    "references",
+    "bibliography",
+    "table of contents",
+    "contents",
+    "appendix",
+    "index",
+}
 
 
 class RAGPipeline:
@@ -62,6 +76,140 @@ class RAGPipeline:
 
         return metadata
 
+    @staticmethod
+    def _is_noisy_chunk(item: dict[str, Any]) -> bool:
+        section = str(item.get("section") or "").strip().lower()
+        subsection = str(item.get("subsection") or "").strip().lower()
+        text = str(item.get("text") or "").strip()
+        if not text:
+            return True
+        if section in _JUNK_SECTION_NAMES or subsection in _JUNK_SECTION_NAMES:
+            return True
+        if section.startswith("learn more") or subsection.startswith("learn more"):
+            return True
+        if "references" in section.split() or "bibliography" in section.split():
+            return True
+
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        for line in lines[:2]:
+            low = line.lower()
+            if low.startswith("section: references") or low.startswith("section: bibliography"):
+                return True
+
+        body_lines = [line for line in lines if not line.startswith(("Section:", "Subsection:", "Page:"))]
+        body = " ".join(body_lines)
+        if len(body) < 60:
+            return True
+        # Filter Table-of-Contents dot leaders
+        if "....." in body or body.count(".") > max(12, len(body) // 10):
+            return True
+        # Filter web navigation / email contact / resource directory blurbs
+        body_lower = body.lower()
+        if "http://" in body_lower or "https://" in body_lower or "email:" in body_lower or "@" in body_lower:
+            return True
+        if body_lower.startswith(("learn more", "find statistics", "patient outcome criteria")):
+            return True
+        # Filter bibliography/reference list entries (linear-time regex, no nested quantifiers)
+        if re.match(r"^\d+\.\s+[A-Z][a-zA-Z\-]*(?:\s+[a-zA-Z\-]+){0,3}\s+[A-Z]{1,4}\b", body[:200]) and (
+            "et al" in body or re.search(r"\b(?:19|20)\d{2}\s*[;:]", body)
+        ):
+            return True
+        if body.count("et al.") >= 2 or re.search(r"\b(?:19|20)\d{2};\s*\d+\s*:\s*\d+", body):
+            return True
+        return False
+
+    @staticmethod
+    def _build_treatment_retrieval_query(treatment_context: dict[str, Any]) -> str:
+        disease = str(treatment_context.get("disease") or "").strip()
+        d_low = disease.lower()
+        if d_low in {"hypertension", "hypertensive retinopathy"}:
+            return (
+                "hypertensive retinopathy systemic hypertension retinal vascular changes "
+                "blood pressure eye examination management follow-up warning signs"
+            )
+        if d_low in {"other diseases", "other", "normal"}:
+            return (
+                "comprehensive adult medical eye evaluation retinal fundus screening "
+                "ophthalmic examination follow-up warning signs"
+            )
+        if "cataract" in d_low:
+            return (
+                "cataract diagnosis lens opacity visual impairment cataract surgery "
+                "nonsurgical management follow-up warning signs"
+            )
+        if "glaucoma" in d_low:
+            return (
+                "glaucoma optic nerve intraocular pressure diagnosis medical therapy "
+                "laser trabeculoplasty follow-up monitoring warning signs"
+            )
+        if "diabetic" in d_low:
+            return (
+                "diabetic retinopathy screening glycemic blood pressure control "
+                "anti-VEGF laser treatment follow-up monitoring warning signs"
+            )
+        if "macular" in d_low or "amd" in d_low:
+            return (
+                "age-related macular degeneration AMD dry wet anti-VEGF AREDS "
+                "monitoring Amsler grid follow-up warning signs"
+            )
+        if "myopia" in d_low:
+            return (
+                "myopia nearsightedness refractive error pathological myopia retinal "
+                "examination management follow-up warning signs"
+            )
+        return (
+            f"{disease} retinal eye disease clinical evaluation management "
+            "lifestyle follow-up monitoring warning signs"
+        )
+
+    @staticmethod
+    def _select_focused_chunks(
+        chunks: list[dict[str, Any]],
+        disease: str,
+    ) -> list[dict[str, Any]]:
+        d_low = disease.strip().casefold()
+        if not d_low or d_low in {"other diseases", "other", "normal"}:
+            return []
+
+        if d_low == "hypertension":
+            # Avoid intracranial hypertension (IIH) chunks when screening systemic hypertension
+            return [
+                chunk
+                for chunk in chunks
+                if not RAGPipeline._is_noisy_chunk(chunk)
+                and "intracranial hypertension" not in (chunk.get("text") or "").casefold()
+                and any(
+                    term in (chunk.get("text") or "").casefold()
+                    for term in ("hypertensive", "blood pressure", "retinal vascular", "hypertension")
+                )
+            ]
+
+        keywords = [d_low]
+        if "cataract" in d_low:
+            keywords = ["cataract"]
+        elif "macular" in d_low or "amd" in d_low:
+            keywords = ["macular degeneration", "amd"]
+        elif "myopia" in d_low:
+            keywords = ["myopia", "myopic"]
+        elif "diabetic" in d_low:
+            keywords = ["diabetic retinopathy"]
+        elif "glaucoma" in d_low:
+            keywords = ["glaucoma"]
+
+        return [
+            chunk
+            for chunk in chunks
+            if not RAGPipeline._is_noisy_chunk(chunk)
+            and any(
+                kw in " ".join((
+                    str(chunk.get("section") or ""),
+                    str(chunk.get("subsection") or ""),
+                    str(chunk.get("text") or "")[:300],
+                )).casefold()
+                for kw in keywords
+            )
+        ]
+
     def query(
         self,
         question: str,
@@ -86,27 +234,24 @@ class RAGPipeline:
                     continue
                 filtered_chunks.append(chunk)
 
-        focused_chunks = []
+        retrieval_query = question
+        focused_chunks: list[dict[str, Any]] = []
         if treatment_context:
-            disease = str(treatment_context.get("disease") or "").strip().casefold()
-            if disease:
-                focused_chunks = [
-                    chunk
-                    for chunk in filtered_chunks
-                    if disease in " ".join((
-                        str(chunk.get("section") or ""),
-                        str(chunk.get("subsection") or ""),
-                    )).casefold()
-                ]
+            retrieval_query = self._build_treatment_retrieval_query(treatment_context)
+            disease = str(treatment_context.get("disease") or "").strip()
+            focused_chunks = self._select_focused_chunks(filtered_chunks, disease)
 
         if focused_chunks:
             focused_bm25 = BM25Retriever()
             focused_bm25.build(focused_chunks)
-            dense = []
-            sparse = focused_bm25.search(question, top_k=50)
+            dense = self.vector_store.search_dense(retrieval_query, top_k=30)
+            focused_ids = {c["chunk_id"] for c in focused_chunks}
+            dense = [item for item in dense if item["chunk_id"] in focused_ids]
+            sparse = focused_bm25.search(retrieval_query, top_k=50)
         else:
-            dense = self.vector_store.search_dense(question, top_k=50)
-            sparse = self.bm25.search(question, top_k=50)
+            dense = self.vector_store.search_dense(retrieval_query, top_k=60)
+            sparse = self.bm25.search(retrieval_query, top_k=60)
+
         hybrid = self.hybrid.combine(dense, sparse)
 
         candidate_items = []
@@ -121,6 +266,11 @@ class RAGPipeline:
                 section_match = filters.get("section") and chunk.get("section") == filters["section"]
                 if filters.get("section") and not section_match:
                     continue
+            if self._is_noisy_chunk(chunk):
+                continue
+            if treatment_context and str(treatment_context.get("disease") or "").strip().lower() == "hypertension":
+                if "intracranial hypertension" in (chunk.get("text") or "").casefold():
+                    continue
             candidate_items.append({
                 "chunk_id": chunk_id,
                 "score": float(item.get("score", 0.0)),
@@ -130,7 +280,8 @@ class RAGPipeline:
                 "page_start": chunk.get("page_start"),
                 "page_end": chunk.get("page_end"),
             })
-        reranked = self.reranker.rerank(question, candidate_items, top_k=top_k)
+
+        reranked = self.reranker.rerank(retrieval_query, candidate_items, top_k=top_k)
         selected = reranked[:top_k]
 
         final_context = []

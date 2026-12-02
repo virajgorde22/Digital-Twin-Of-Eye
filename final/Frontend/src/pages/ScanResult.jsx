@@ -4,64 +4,62 @@ import ProbabilityBars from "../components/charts/ProbabilityBars";
 import ConfidenceRing from "../components/charts/ConfidenceRing";
 import RetinalImage from "../components/media/RetinalImage";
 import DigitalEyeTwin from "../components/twin/DigitalEyeTwin";
+import TreatmentPlanSections from "../components/rag/TreatmentPlanSections";
 import { getScan } from "../services/scanService";
 import { getPredictionByScan } from "../services/predictionService";
 import {
   generateTreatmentPlanForPrediction,
   getTreatmentPlanForPrediction,
 } from "../services/recommendationService";
-import { useAuth } from "../context/AuthContext";
 import { eyeLabel, formatDate, formatPercent } from "../utils/format";
 import { getFriendlyError } from "../utils/errors";
-
-function listItems(items) {
-  if (!Array.isArray(items) || items.length === 0) {
-    return <p className="muted">Not available.</p>;
-  }
-
-  return (
-    <ul>
-      {items.map((item, index) => (
-        <li key={`${item}-${index}`}>{item}</li>
-      ))}
-    </ul>
-  );
-}
 
 export default function ScanResult() {
   const { scanId } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const { healthProfile, digitalTwin } = useAuth();
   const [scan, setScan] = useState(location.state?.scan || null);
   const [prediction, setPrediction] = useState(location.state?.prediction || null);
   const [error, setError] = useState("");
   const [mode, setMode] = useState("overlay");
   const [overlay, setOverlay] = useState(55);
   const [recommendation, setRecommendation] = useState(null);
+  const [loadingSavedPlan, setLoadingSavedPlan] = useState(false);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [planError, setPlanError] = useState("");
   const previewUrl = location.state?.previewUrl;
 
   useEffect(() => {
     let mounted = true;
+    setError("");
+    setPlanError("");
+    setRecommendation(null);
     (async () => {
       try {
+        let currentPrediction = location.state?.prediction || null;
         const cached = sessionStorage.getItem(`eyetwin_prediction_${scanId}`);
-        if (cached && !prediction) {
-          const parsed = JSON.parse(cached);
-          if (mounted) setPrediction(parsed);
+        if (cached && !currentPrediction) {
+          currentPrediction = JSON.parse(cached);
+          if (mounted) setPrediction(currentPrediction);
         }
-        const s = scan || (await getScan(scanId));
+        const s = location.state?.scan || (await getScan(scanId));
         if (mounted) setScan(s);
-        if (!prediction?.rfmid) {
+        if (!currentPrediction?.rfmid || !currentPrediction?.predictionId || !currentPrediction?.gradCamUrl) {
           try {
             const p = await getPredictionByScan(scanId);
             if (mounted) {
-              setPrediction((current) => ({ ...p, ...current, ...p }));
+              setPrediction((current) => ({
+                ...current,
+                ...p,
+                rfmid: p?.rfmid || current?.rfmid,
+                odir: p?.odir || current?.odir,
+                gradCamUrl: p?.gradCamUrl || current?.gradCamUrl,
+              }));
             }
           } catch (err) {
-            if (!prediction && mounted) setError(getFriendlyError(err, "No prediction is available for this scan yet."));
+            if (!currentPrediction && mounted) {
+              setError(getFriendlyError(err, "No prediction is available for this scan yet."));
+            }
           }
         }
       } catch (err) {
@@ -80,12 +78,23 @@ export default function ScanResult() {
     }
 
     let active = true;
+    setLoadingSavedPlan(true);
+    setPlanError("");
     getTreatmentPlanForPrediction(prediction.predictionId)
       .then((next) => {
         if (active) setRecommendation(next);
       })
-      .catch(() => {
-        if (active) setRecommendation(null);
+      .catch((err) => {
+        if (!active) return;
+        setRecommendation(null);
+        if (err?.response?.status && err.response.status !== 404) {
+          setPlanError(
+            getFriendlyError(err, "Unable to retrieve the saved treatment plan.")
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingSavedPlan(false);
       });
 
     return () => {
@@ -105,7 +114,10 @@ export default function ScanResult() {
       const next = await generateTreatmentPlanForPrediction(prediction.predictionId);
       setRecommendation(next);
     } catch (err) {
-      const message = err?.response?.data?.message || "Unable to generate the personalized treatment plan right now.";
+      const message = getFriendlyError(
+        err,
+        "Unable to generate the personalized treatment plan right now."
+      );
       setPlanError(message);
     } finally {
       setIsGeneratingPlan(false);
@@ -114,6 +126,7 @@ export default function ScanResult() {
 
   const imageSrc = previewUrl || prediction?.previewUrl || scan?.imageUrl;
   const hasHeatmap = Boolean(prediction?.gradCamUrl);
+  const missingHealthProfile = /health profile/i.test(planError);
 
   const compare = useMemo(() => {
     if (!hasHeatmap) return null;
@@ -127,12 +140,17 @@ export default function ScanResult() {
           ))}
         </div>
         <div className="compare">
-          <RetinalImage src={imageSrc} />
+          <RetinalImage src={imageSrc} className="gradcam-img" />
           <div className="overlay-box">
-            <RetinalImage src={mode === "original" ? imageSrc : prediction.gradCamUrl} alt="AI attention visualization" />
+            <RetinalImage
+              src={mode === "original" ? imageSrc : prediction.gradCamUrl}
+              className="gradcam-img"
+              alt="AI attention visualization"
+              emptyLabel="Grad-CAM visualization unavailable."
+            />
             {mode === "overlay" ? (
               <div style={{ position: "absolute", inset: 0, opacity: overlay / 100 }}>
-                <RetinalImage src={prediction.gradCamUrl} alt="" />
+                <RetinalImage src={prediction.gradCamUrl} className="gradcam-img" alt="" />
               </div>
             ) : null}
           </div>
@@ -205,46 +223,49 @@ export default function ScanResult() {
         </article>
         <article className="card">
           <h2 className="section-title">Personalized treatment planning</h2>
-          {prediction?.predictionId ? (
-            <>
-              <button
-                className="btn btn-primary"
-                onClick={handleGeneratePlan}
-                disabled={isGeneratingPlan || !prediction?.predictionId}
-                style={{ marginBottom: 12 }}
-              >
-                {isGeneratingPlan ? "Generating personalized clinical guidance..." : "Generate Treatment Plan"}
-              </button>
-              {planError ? <div className="error-banner" style={{ marginBottom: 12 }}>{planError}</div> : null}
-            </>
+          {prediction?.predictionId && !recommendation ? (
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={handleGeneratePlan}
+                  disabled={isGeneratingPlan || loadingSavedPlan || !prediction?.predictionId}
+                >
+                  {isGeneratingPlan
+                    ? "Generating personalized clinical guidance..."
+                    : planError
+                    ? "Retry Generate Treatment Plan"
+                    : "Generate Treatment Plan"}
+                </button>
+                {missingHealthProfile ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => navigate("/profile")}
+                  >
+                    Complete Health Profile
+                  </button>
+                ) : null}
+              </div>
+              {planError ? (
+                <div className="error-banner" style={{ marginTop: 12, marginBottom: 0 }}>
+                  {planError}
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
-          {recommendation ? (
-            <>
-              <p><strong>Disease:</strong> {recommendation.disease || prediction?.disease}</p>
-              <h3>Disease Explanation</h3>
-              <p>{recommendation.diseaseExplanation || "No explanation is available yet."}</p>
-
-              <h3>Treatment Planning</h3>
-              {listItems(recommendation.treatmentPlan)}
-
-              <h3>Lifestyle Recommendations</h3>
-              {listItems(recommendation.lifestyle)}
-
-              <h3>Follow-up</h3>
-              <p>{recommendation.followUp || "No follow-up guidance is available yet."}</p>
-
-              <h3>Warning Signs</h3>
-              {listItems(recommendation.warningSigns)}
-
-              <h3>Medical Sources</h3>
-              {listItems(recommendation.sources)}
-
-              <h3>Disclaimer</h3>
-              <p className="disclaimer">{recommendation.disclaimer || "Medical disclaimer unavailable."}</p>
-            </>
+          {loadingSavedPlan ? (
+            <div className="skeleton" style={{ height: 120 }} />
+          ) : recommendation ? (
+            <TreatmentPlanSections
+              recommendation={recommendation}
+              fallbackDisease={prediction?.disease}
+            />
           ) : (
-            <p className="muted">No personalized treatment plan has been generated for this prediction yet.</p>
+            <p className="muted">
+              Click &ldquo;Generate Treatment Plan&rdquo; to retrieve personalized clinical guidance based on your saved prediction and health profile.
+            </p>
           )}
         </article>
       </div>

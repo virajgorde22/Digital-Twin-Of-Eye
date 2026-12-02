@@ -2,6 +2,9 @@ export function getFriendlyError(error, fallback = "Something went wrong. Please
   if (!error) return fallback;
 
   if (!error.response) {
+    if (error.code === "ECONNABORTED") {
+      return "The request timed out. Please try again.";
+    }
     return "Unable to connect to the server.";
   }
 
@@ -10,20 +13,28 @@ export function getFriendlyError(error, fallback = "Something went wrong. Please
   const message =
     typeof data === "string"
       ? data
-      : data?.message || data?.error || "";
+      : data?.message || data?.detail || data?.error || "";
 
   if (status === 401) {
     return "Your session has expired. Please sign in again.";
   }
   if (status === 403) {
-    return "You do not have permission to complete this action.";
+    return message && message !== "Forbidden"
+      ? message
+      : "You do not have permission to complete this action.";
   }
   if (status === 404) {
+    if (message && message !== "Not Found") {
+      return message;
+    }
     return "The requested record could not be found.";
   }
   if (status === 400) {
     if (/image/i.test(message)) return "This image could not be used. Please upload a JPG or PNG retinal fundus image.";
     return message || "Please check the information you entered and try again.";
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return message || fallback;
   }
   if (status >= 500) {
     if (/AI service|FastAPI|predict/i.test(message)) {
@@ -38,7 +49,7 @@ export function getFriendlyError(error, fallback = "Something went wrong. Please
     if (/Prediction not found/i.test(message)) {
       return "NO_PREDICTION";
     }
-    return fallback;
+    return message && message !== "Internal Server Error" ? message : fallback;
   }
 
   return message || fallback;

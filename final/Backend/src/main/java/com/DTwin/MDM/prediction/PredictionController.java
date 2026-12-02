@@ -1,6 +1,7 @@
 package com.DTwin.MDM.prediction;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -31,13 +32,16 @@ public class PredictionController {
             @PathVariable Long scanId,
 
             @RequestParam("image")
-            MultipartFile image) {
+            MultipartFile image,
+
+            Authentication authentication) {
 
 
         PredictionResultResponse result =
                 predictionService.analyzeScan(
                         scanId,
-                        image
+                        image,
+                        authentication != null ? authentication.getName() : null
                 );
 
 
@@ -53,12 +57,15 @@ public class PredictionController {
     public ResponseEntity<PredictionResultResponse>
     getPrediction(
 
-            @PathVariable Long scanId) {
+            @PathVariable Long scanId,
+
+            Authentication authentication) {
 
 
         PredictionResultResponse result =
                 predictionService.getPrediction(
-                        scanId
+                        scanId,
+                        authentication != null ? authentication.getName() : null
                 );
 
 

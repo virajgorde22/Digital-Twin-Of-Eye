@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Any
 
@@ -128,19 +129,7 @@ def generate_treatment_plan(
         raise HTTPException(status_code=503, detail=str(error)) from error
 
     guidance = result["treatment_guidance"]
-    sources = []
-    for item in result["final_context"]:
-        source = item.get("section") or "Retrieved medical guideline"
-        page_start = item.get("page_start")
-        page_end = item.get("page_end")
-        if page_start is not None:
-            page_label = (
-                str(page_start)
-                if page_end is None or page_end == page_start
-                else f"{page_start}-{page_end}"
-            )
-            source += f" (PDF p. {page_label})"
-        sources.append(source)
+    sources = _format_clean_sources(result["final_context"])
     return TreatmentPlanResponse(
         disease=request.disease,
         diseaseExplanation=guidance["diseaseExplanation"],
@@ -155,3 +144,47 @@ def generate_treatment_plan(
             "ophthalmologist must make final diagnosis and treatment decisions."
         ),
     )
+
+
+_EXCLUDED_SOURCE_TITLES = {
+    "general",
+    "email",
+    "learn more",
+    "patient outcome criteria",
+    "retrieved medical guideline",
+    "references",
+    "bibliography",
+    "table of contents",
+    "contents",
+    "history",
+    "examination",
+    "diagnosis",
+    "other tests",
+}
+
+
+def _format_clean_sources(final_context: list[dict[str, Any]]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in final_context:
+        for candidate in (item.get("section"), item.get("subsection")):
+            title = re.sub(r"\s+", " ", str(candidate or "")).strip(" .:-•")
+            if not title or len(title) < 6 or len(title) > 90:
+                continue
+            low = title.lower()
+            if low in _EXCLUDED_SOURCE_TITLES:
+                continue
+            if re.match(r"^p\d+$", low) or re.match(r"^\d+\.\s", title) or "http" in low or "@" in low:
+                continue
+            if low.startswith(("learn more", "find statistics", "use ", "it is ", "at the ", "when ")):
+                continue
+            if low.endswith((" for", " of", " the", " and", " to", " in", " with")):
+                continue
+            if low in seen:
+                continue
+            seen.add(low)
+            cleaned.append(title)
+            break
+        if len(cleaned) >= 4:
+            break
+    return cleaned

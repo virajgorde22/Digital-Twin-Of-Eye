@@ -38,6 +38,8 @@ public class HealthProfileService {
 
         profile.setAge(profileData.getAge());
         profile.setGender(profileData.getGender());
+        profile.setHeight(profileData.getHeight());
+        profile.setWeight(profileData.getWeight());
 
         profile.setDiabetes(
                 profileData.getDiabetes()
