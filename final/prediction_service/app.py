@@ -578,17 +578,22 @@ async def predict_eye_disease(
     }
 
 
+
 # ============================================================
-# RUN
+# RUN FASTAPI APPLICATION
 # ============================================================
 
 if __name__ == "__main__":
 
     import uvicorn
 
+    PORT = int(os.environ.get("PORT", 8000))
+
+    print(f"Starting Prediction API on port {PORT}")
+
     uvicorn.run(
-        "app:app",
+        app,
         host="0.0.0.0",
-        port=8000,
+        port=PORT,
         reload=False
     )
